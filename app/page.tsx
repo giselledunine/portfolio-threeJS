@@ -3,11 +3,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { ScrollControls, useScroll } from "@react-three/drei";
+import {
+    Environment,
+    Lightformer,
+    ScrollControls,
+    useScroll,
+} from "@react-three/drei";
 import * as THREE from "three";
 
 import { Overlay } from "@/components/Overlay";
-import Header from "@/components/Header";
 import {
     AdditiveActionName,
     BaseActionName,
@@ -19,6 +23,7 @@ import { useTheme } from "next-themes";
 import gsap from "gsap";
 
 import { easing } from "maath";
+import { useSystemStore } from "./store/useSystemStore";
 
 type ExtendedScroll = ReturnType<typeof useScroll> & {
     scroll: {
@@ -27,24 +32,54 @@ type ExtendedScroll = ReturnType<typeof useScroll> & {
     }; // Replace `any` with the correct type if known
 };
 
+// Reused every frame: allocating colours / vectors inside useFrame creates
+// garbage-collection pauses that show up as animation stutter.
+const AMBIENT_COLORS = {
+    dark: new THREE.Color("#ff8fd0"),
+    light: new THREE.Color("#ffe7b0"),
+    wireframe: new THREE.Color("pink"),
+};
+
+// What the character does in each section (index = section number).
+// "none" for the face means her neutral expression.
+const SECTION_ACTIONS: {
+    base: BaseActionName;
+    face: AdditiveActionName | "none";
+}[] = [
+    { base: "greeting", face: "smile" }, // Home
+    { base: "idle", face: "prettyNice" }, // Journey (close-up: face only)
+    { base: "walking", face: "angryFace" }, // Projects (Giselle)
+    { base: "idle", face: "smile" }, // Playground: the visitor picks
+    { base: "thankful", face: "smile" }, // Contact (close-up)
+];
+
 export default function Home() {
     const [animation, setAnimation] = useState(false);
-    const [section, setSection] = useState(0);
+    const { section, setSection } = useSystemStore((state) => state);
 
     return (
         <div className="h-full w-[100vw] relative overflow-hidden">
-            <Header section={section} onSectionChange={setSection} />
             <Canvas
                 className="z-1"
                 shadows
+                dpr={[1, 2]}
                 camera={{
                     position: [0, 0, 10],
                     fov: 120,
                     zoom: 5,
                 }}
-                gl={{ localClippingEnabled: true }}>
+                gl={{
+                    localClippingEnabled: true,
+                    antialias: true,
+                    powerPreference: "high-performance",
+                    // Neutral keeps skin and fabric colours true (ACES washes
+                    // them out and shifts them towards grey)
+                    toneMapping: THREE.NeutralToneMapping,
+                    toneMappingExposure: 1.05,
+                }}>
+                <StudioEnvironment />
                 <CameraMouvment animation={animation} section={section} />
-                <ScrollControls pages={5} damping={0.25}>
+                <ScrollControls pages={5} damping={0.2}>
                     <ScrollManager
                         section={section}
                         onSectionChange={setSection}
@@ -69,12 +104,10 @@ const ScrollAnimation = ({
     animation: boolean;
     setAnimation: React.Dispatch<React.SetStateAction<boolean>>;
     section: number;
-    setSection: React.Dispatch<React.SetStateAction<number>>;
+    setSection: (section: number) => void;
 }) => {
     const ambientLightRef = useRef(new THREE.AmbientLight());
-    const lightRef = useRef(new THREE.DirectionalLight());
-    const { camera } = useThree();
-    const { theme } = useTheme();
+    const { resolvedTheme: theme } = useTheme();
     const [currentBaseAction, setCurrentBaseAction] = useState<
         BaseActionName | "none"
     >("idle");
@@ -83,6 +116,16 @@ const ScrollAnimation = ({
     >("none");
     const currentRefAction = useRef("idle");
     const currentRefAdditiveAction = useRef("none");
+
+    // Switch the character's animation when the section changes. Skipped in
+    // wireframe mode, where the animations are faded out on purpose.
+    useEffect(() => {
+        if (animation) return;
+        const actions = SECTION_ACTIONS[section] ?? SECTION_ACTIONS[0];
+        setCurrentBaseAction(actions.base);
+        setCurrentAdditiveAction(actions.face);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [section]);
     //const particlesGeometry = new THREE.PlaneGeometry(20, 10, 64, 32);
     const particleTexture = useMemo(() => {
         const textureLoader = new THREE.TextureLoader();
@@ -131,49 +174,13 @@ const ScrollAnimation = ({
                 lerpFactor
             );
         }
-        if (theme === "dark" && ambientLightRef.current) {
-            easing.dampC(
-                ambientLightRef.current.color,
-                new THREE.Color("magenta"),
-                1,
-                delta
-            );
-        } else if (theme === "light" && ambientLightRef.current) {
-            easing.dampC(
-                ambientLightRef.current.color,
-                new THREE.Color("yellow"),
-                1,
-                delta
-            );
-        }
-        if (animation && ambientLightRef.current) {
-            easing.dampC(
-                ambientLightRef.current.color,
-                new THREE.Color("pink"),
-                0.9,
-                delta
-            );
-        } else if (!animation && ambientLightRef.current) {
-            easing.dampC(
-                ambientLightRef.current.color,
-                new THREE.Color("magenta"),
-                0.9,
-                delta
-            );
-        }
-        if (lightRef.current) {
-            // Synchronize the position of the light with the camera's position
-            lightRef.current.position.copy(camera.position);
-            // Optional: Adjust the direction of the light to always face forward
-            lightRef.current.target.position.set(
-                camera.position.x +
-                    camera.getWorldDirection(new THREE.Vector3()).x,
-                camera.position.y +
-                    camera.getWorldDirection(new THREE.Vector3()).y,
-                camera.position.z +
-                    camera.getWorldDirection(new THREE.Vector3()).z
-            );
-            lightRef.current.target.updateMatrixWorld();
+        if (ambientLightRef.current) {
+            const target = animation
+                ? AMBIENT_COLORS.wireframe
+                : theme === "light"
+                ? AMBIENT_COLORS.light
+                : AMBIENT_COLORS.dark;
+            easing.dampC(ambientLightRef.current.color, target, 0.6, delta);
         }
     });
 
@@ -220,15 +227,28 @@ const ScrollAnimation = ({
     return (
         <>
             {/* <Stats /> */}
+            {/* Key: warm, from the front-right and above, so the face has volume */}
             <directionalLight
-                ref={lightRef}
-                position={[0, 1, 3]}
+                position={[4, 5, 7]}
+                intensity={3.1}
+                color={"#fff0e0"}></directionalLight>
+            {/* Fill: soft sky / ground bounce that keeps the skin tone natural */}
+            <hemisphereLight
+                args={["#fff4ec", "#4a3350", 0.85]}></hemisphereLight>
+            {/* Rims: coloured back lights that draw a pink and a violet edge */}
+            <directionalLight
+                position={[-6, 2.5, -5]}
                 intensity={4}
-                color={"oldlace"}></directionalLight>
+                color={"#ff3d9a"}></directionalLight>
+            <directionalLight
+                position={[7, 1.5, -3.5]}
+                intensity={8}
+                color={"#6f7dff"}></directionalLight>
+            {/* Subtle theme tint (also turns pink in wireframe mode) */}
             <ambientLight
                 ref={ambientLightRef}
-                intensity={1.5}
-                color={"magenta"}></ambientLight>
+                intensity={0.25}
+                color={AMBIENT_COLORS.dark}></ambientLight>
             <Character
                 scale={0.8}
                 section={section}
@@ -277,6 +297,45 @@ const ScrollAnimation = ({
     );
 };
 
+// Image-based lighting built from a few coloured panels instead of an HDRI
+// file: it is what the gold earrings and the fabric sheen reflect.
+const StudioEnvironment = () => (
+    <Environment resolution={256} frames={1} environmentIntensity={0.7}>
+        <Lightformer
+            form="rect"
+            color="#fff3e6"
+            intensity={2.2}
+            position={[2, 5, 6]}
+            scale={[10, 5, 1]}
+            target={[0, 0, 0]}
+        />
+        <Lightformer
+            form="rect"
+            color="#ff4fa3"
+            intensity={4}
+            position={[-7, 1, -1]}
+            scale={[3, 9, 1]}
+            target={[0, 0, 0]}
+        />
+        <Lightformer
+            form="rect"
+            color="#6f7dff"
+            intensity={6}
+            position={[7, 0, -2]}
+            scale={[3, 9, 1]}
+            target={[0, 0, 0]}
+        />
+        <Lightformer
+            form="circle"
+            color="#ffb27a"
+            intensity={1.5}
+            position={[0, -5, 2]}
+            scale={7}
+            target={[0, 0, 0]}
+        />
+    </Environment>
+);
+
 const CameraMouvment = ({
     section,
 }: {
@@ -312,7 +371,9 @@ const ScrollManager = (props: {
 
     useEffect(() => {
         gsap.to(el, {
-            duration: 1,
+            duration: 1.1,
+            ease: "power2.inOut",
+            overwrite: true,
             scrollTop: section * el.clientHeight,
             onStart: () => {
                 isAnimation.current = true;
