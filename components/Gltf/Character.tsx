@@ -187,6 +187,78 @@ interface CharacterTyping extends React.ComponentProps<"group"> {
     currentRefAdditiveAction: MutableRefObject<string>;
 }
 
+// Upgrade a standard material to a physical one so it can use sheen
+// (the soft glow skin, hair and fabric get at grazing angles).
+function toPhysical(source: THREE.MeshStandardMaterial) {
+    if (source instanceof THREE.MeshPhysicalMaterial) return source;
+    const material = new THREE.MeshPhysicalMaterial({
+        name: source.name,
+        color: source.color,
+        roughness: source.roughness,
+        metalness: source.metalness,
+        map: source.map,
+        normalMap: source.normalMap,
+        roughnessMap: source.roughnessMap,
+        metalnessMap: source.metalnessMap,
+        side: source.side,
+        transparent: source.transparent,
+        opacity: source.opacity,
+        alphaTest: source.alphaTest,
+        depthWrite: source.depthWrite,
+    });
+    source.dispose();
+    return material;
+}
+
+// Per-material tuning for the rendered (non-wireframe) character.
+function enhanceMaterial(source: THREE.MeshStandardMaterial) {
+    let material = source;
+
+    // Sharper textures at grazing angles
+    [material.map, material.normalMap, material.roughnessMap].forEach(
+        (texture) => {
+            if (texture) texture.anisotropy = 16;
+        }
+    );
+
+    switch (material.name) {
+        // Skin: warmer, slightly velvety, with a hint of warmth in the shadows
+        case "Material.006": {
+            const skin = toPhysical(material);
+            skin.color.set("#d9976f");
+            skin.roughness = 0.52;
+            skin.sheen = 0.7;
+            skin.sheenColor.set("#ff8f73");
+            skin.sheenRoughness = 0.45;
+            skin.emissive.set("#3a0f08");
+            skin.emissiveIntensity = 0.2;
+            skin.envMapIntensity = 0.8;
+            material = skin;
+            break;
+        }
+        // Hair: soft highlight so the curls catch the coloured rim lights
+        case "Hair.003": {
+            const hair = toPhysical(material);
+            hair.color.set("#3b1612");
+            hair.roughness = 0.58;
+            hair.sheen = 0.45;
+            hair.sheenColor.set("#8a5a48");
+            hair.sheenRoughness = 0.4;
+            material = hair;
+            break;
+        }
+        // Gold jewellery: fully metallic and a little brushed so it reflects
+        // the environment instead of looking like flat yellow
+        case "Material.025":
+        case "Material.028":
+            material.metalness = 1;
+            material.roughness = 0.16;
+            material.envMapIntensity = 1.6;
+            break;
+    }
+    return material;
+}
+
 export function Character({
     isWireframe,
     animation,
@@ -243,6 +315,7 @@ export function Character({
                         child.material.needUpdate = true;
                         //child.material.side = THREE.DoubleSide;
                     } else {
+                        child.material = enhanceMaterial(child.material);
                         child.material.clippingPlanes = [clippingPlane];
                     }
 
@@ -411,21 +484,6 @@ export function Character({
     const scroll = useScroll();
     const tl = useRef(gsap.timeline());
 
-    // useEffect(() => {
-    //     const updateMouse = (event: MouseEvent) => {
-    //         const halfWidth = window.innerWidth / 2;
-    //         const halfHeight = window.innerHeight / 2;
-
-    //         // Normaliser la position de la souris (valeurs entre -1 et 1)
-    //         // setMouseX((event.clientX - halfWidth) / halfWidth);
-    //         // setMouseY((event.clientY - halfHeight) / halfHeight);
-    //     };
-    //     window.addEventListener("mousemove", updateMouse);
-    //     return () => {
-    //         window.removeEventListener("mousemove", updateMouse);
-    //     };
-    // });
-
     useEffect(() => {
         playOnALoop(currentBaseAction, "animation");
     }, [currentBaseAction, playOnALoop]);
@@ -448,23 +506,20 @@ export function Character({
     }, [theme, clone, isWireframe]);
 
     useLayoutEffect(() => {
-        tl.current = gsap.timeline();
+        // Paused + linear: the timeline is only ever scrubbed by the scroll
+        // position, which already carries its own easing.
+        tl.current = gsap.timeline({
+            paused: true,
+            defaults: { ease: "none" },
+        });
         const mm = gsap.matchMedia();
 
         // ANIMATION DU PERSONNAGE SUR SCROLL
 
         mm.add("(min-width:769px)", () => {
             if (group.current) {
-                tl.current.set(group.current.position, {
-                    x: -3,
-                    y: -4.3,
-                    z: 2,
-                });
-                tl.current.set(group.current.rotation, {
-                    x: 0,
-                    y: 0.4,
-                    z: 0,
-                });
+                group.current.position.set(-3, -4.3, 2);
+                group.current.rotation.set(0, 0.4, 0);
                 tl.current.to(
                     group.current.position,
                     {
@@ -505,9 +560,9 @@ export function Character({
                     group.current.position,
                     {
                         duration: 1,
-                        x: 2,
-                        y: -3,
-                        z: 3,
+                        x: 1.5,
+                        y: -2.3,
+                        z: 0.5,
                     },
                     2
                 );
@@ -523,9 +578,9 @@ export function Character({
                     group.current.position,
                     {
                         duration: 1,
-                        x: 0,
-                        y: -2.3,
-                        z: 0.5,
+                        x: 1.5,
+                        y: -3.5,
+                        z: 5,
                     },
                     3
                 );
@@ -546,16 +601,8 @@ export function Character({
 
         mm.add("(max-width:768px)", () => {
             if (group.current) {
-                tl.current.set(group.current.position, {
-                    x: 0,
-                    y: 0.2,
-                    z: -7.5,
-                });
-                tl.current.set(group.current.rotation, {
-                    x: 0,
-                    y: 0,
-                    z: 0,
-                });
+                group.current.position.set(0, 0.2, -7.5);
+                group.current.rotation.set(0, 0, 0);
                 tl.current.to(
                     group.current.position,
                     {
@@ -869,7 +916,7 @@ export function Character({
         }
     }, [animation, isWireframe, clippingPlaneIsWireframe, clippingPlane]);
 
-    useFrame(() => {
+    useFrame((_, delta) => {
         //ANIMATION ON SCROLL
         tl.current.seek(scroll.offset * tl.current.duration());
 
@@ -921,10 +968,13 @@ export function Character({
                 );
             }
             if (group.current && section === 4) {
-                gsap.to(group.current.rotation, {
-                    y: 0,
-                    duration: 1,
-                });
+                // Ease back to the front without spawning a tween every frame
+                group.current.rotation.y = THREE.MathUtils.damp(
+                    group.current.rotation.y,
+                    0,
+                    4,
+                    delta
+                );
             }
         }
     });

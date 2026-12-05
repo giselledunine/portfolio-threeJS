@@ -2,12 +2,20 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
+import Header from "@/components/Header";
 
 const geistMono = localFont({
     src: "./fonts/GeistMonoVF.woff",
     variable: "--font-geist-mono",
     weight: "100 900",
 });
+
+const geistSans = localFont({
+    src: "./fonts/GeistVF.woff",
+    variable: "--font-geist-sans",
+    weight: "100 900",
+});
+
 const JetBrainMono = localFont({
     src: "./fonts/JetBrainsMono[wght].ttf",
     variable: "--font-jetbrain-mono",
@@ -36,12 +44,17 @@ export default function RootLayout({
     return (
         <html lang="en" suppressHydrationWarning className="h-full">
             <body
-                className={`${JetBrainMono.variable} ${geistMono.variable} antialiased h-full`}>
+                className={`${geistSans.variable} ${JetBrainMono.variable} ${geistMono.variable} antialiased h-full overflow-y-scroll overflow-x-hidden`}>
                 <ThemeProvider
                     attribute="class"
                     defaultTheme="system"
-                    enableSystem
-                    disableTransitionOnChange>
+                    enableSystem>
+                    <div className="site-bg" aria-hidden="true">
+                        <div className="site-bg__aurora" />
+                        <div className="site-bg__grain" />
+                        <div className="site-bg__vignette" />
+                    </div>
+                    <Header />
                     {children}
                 </ThemeProvider>
             </body>
