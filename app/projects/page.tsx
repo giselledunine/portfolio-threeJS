@@ -41,7 +41,7 @@ const PROJECTS: Project[] = [
         cta: "Jouer avec Giselle",
     },
     {
-        name: "Chinese Guy",
+        name: "Overworked",
         category: "3D",
         tags: ["Blender"],
         description: "Nouveau personnage 3D, en cours de réalisation.",
